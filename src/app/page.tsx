@@ -1,65 +1,207 @@
-import Image from "next/image";
+import { getSiteData } from "@/lib/site";
+import { Hero } from "@/components/Hero";
+import { YearStats } from "@/components/YearStats";
+import { RankedList } from "@/components/RankedList";
+import { MonthNav } from "@/components/MonthNav";
+import { Superlatives } from "@/components/Superlatives";
+import { YearChapter } from "@/components/YearChapter";
+import { BackdropStrip } from "@/components/BackdropStrip";
+import { Footer } from "@/components/Footer";
+import {
+  pickBackdrop,
+  pickBackdrops,
+  pickOwnBackdrop,
+  listItemToPick,
+} from "@/lib/picks";
+import type { BackdropPick } from "@/lib/picks";
+
+type Picks = { hero: BackdropPick | null; ambient: BackdropPick | null };
 
 export default function Home() {
+  const data = getSiteData();
+
+  const firstYear = data.years[0].year;
+  const lastYear = data.years[data.years.length - 1].year;
+  const yearRange =
+    firstYear === lastYear ? `${firstYear}` : `${firstYear} — ${lastYear}`;
+
+  const usedPaths = new Set<string>();
+
+  // 1. Reserve the #1 film's backdrops for each ranked list's big hero card.
+  // These visuals anchor the page so they claim backdrops first.
+  const favHeroBackdrop = pickOwnBackdrop(data.favouriteList[0], usedPaths);
+  const yearTopHeroBackdrops: Record<number, string | null> = {};
+  for (const y of data.years) {
+    yearTopHeroBackdrops[y.year] = pickOwnBackdrop(y.topList[0], usedPaths);
+  }
+
+  // 2. Monthly favourite heroPicks — each month's standout comes from the curated list.
+  const monthHeroPicks: Record<string, BackdropPick | null> = {};
+  for (const y of data.years) {
+    for (const m of y.months) {
+      const fav = data.monthlyFavourite[m.key];
+      monthHeroPicks[m.key] = listItemToPick(fav, usedPaths);
+    }
+  }
+
+  // 3. Ambient/fill picks from favourites and year lists.
+  const candidatesFromLists = (items: (typeof data.favouriteList)) =>
+    items
+      .map((i) => i.entry)
+      .filter((e): e is NonNullable<typeof e> => !!e);
+
+  const favCandidates = candidatesFromLists(data.favouriteList);
+  const allTimeAmbient = pickBackdrop(
+    [...favCandidates, ...data.allTime.fiveStars, ...data.allTime.fourHalfPlus],
+    usedPaths,
+  );
+
+  // 4. Hero carousel: cycle through curated favourites + more, multiple backdrops each.
+  const heroPool = pickBackdrops(
+    [
+      ...favCandidates,
+      ...data.allTime.fiveStars,
+      ...data.allTime.fourHalfPlus,
+    ],
+    42,
+    usedPaths,
+    3,
+  );
+
+  // 5. All-time backdrop strip
+  const allTimeStrip = pickBackdrops(
+    [
+      ...favCandidates,
+      ...data.allTime.fiveStars,
+      ...data.allTime.fourHalfPlus,
+    ],
+    16,
+    usedPaths,
+    2,
+  );
+
+  // 6. Per-year picks
+  const yearPicks = data.years.map((bucket) => {
+    const topCandidates = candidatesFromLists(bucket.topList);
+    const yearAmbient = pickBackdrop(
+      [...topCandidates, ...bucket.stats.fiveStars, ...bucket.stats.fourHalfPlus],
+      usedPaths,
+    );
+
+    const stripPicks = pickBackdrops(
+      [...topCandidates, ...bucket.stats.fiveStars, ...bucket.stats.fourHalfPlus],
+      12,
+      usedPaths,
+      2,
+    );
+
+    // Monthly ambient picks (hero comes from monthlyFavourite).
+    const monthPicks: Record<string, Picks> = {};
+    for (const m of bucket.months) {
+      const heroPick = monthHeroPicks[m.key];
+      const monthPool = [
+        ...m.stats.highestRated,
+        ...m.stats.fiveStars,
+        ...m.films,
+      ];
+      const ambient = pickBackdrop(monthPool, usedPaths);
+      monthPicks[m.key] = {
+        hero:
+          heroPick ?? pickBackdrop(monthPool, usedPaths),
+        ambient,
+      };
+    }
+    return {
+      bucket,
+      topListAmbient: yearAmbient,
+      topListHeroBackdrop: yearTopHeroBackdrops[bucket.year],
+      stripPicks,
+      monthPicks,
+    };
+  });
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <>
+      <MonthNav years={data.years} />
+      <Hero
+        picks={heroPool}
+        profileName={data.profile.name}
+        yearRange={yearRange}
+        totalFilms={data.allTime.count}
+        totalHours={data.allTime.totalRuntimeMin / 60}
+      />
+
+      <YearStats
+        stats={data.allTime}
+        eyebrow="§ Across every year"
+        title={
+          <>
+            {data.years.length > 1 ? (
+              <>
+                Two years in the
+                <span className="italic text-gold"> dark</span>.
+              </>
+            ) : (
+              <>
+                A year in the
+                <span className="italic text-gold"> dark</span>.
+              </>
+            )}
+          </>
+        }
+      />
+
+      {data.favouriteList.length > 0 && (
+        <RankedList
+          items={data.favouriteList}
+          heroBackdropPath={favHeroBackdrop}
+          ambient={allTimeAmbient}
+          eyebrow="§ The ranked canon"
+          title={
+            <>
+              Top <span className="italic text-gold">{data.favouriteList.length}</span>{" "}
+              of all time.
+            </>
+          }
+          subtitle="My actual favourites list — reshuffled on rewatch, but these are the ones."
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      )}
+
+      {allTimeStrip.length > 0 && (
+        <BackdropStrip
+          picks={allTimeStrip}
+          eyebrow="§ The cinematic reel"
+          title={
+            <>
+              The imagery you
+              <span className="italic text-gold"> couldn&rsquo;t look away from</span>.
+            </>
+          }
+          subtitle="A drifting filmstrip of your most-loved shots."
+        />
+      )}
+
+      {yearPicks.map(
+        ({
+          bucket,
+          topListAmbient,
+          topListHeroBackdrop,
+          monthPicks,
+          stripPicks,
+        }) => (
+          <YearChapter
+            key={bucket.year}
+            bucket={bucket}
+            topListHeroBackdrop={topListHeroBackdrop}
+            topListAmbient={topListAmbient}
+            monthPicks={monthPicks}
+            stripPicks={stripPicks}
+          />
+        ),
+      )}
+
+      <Superlatives stats={data.allTime} />
+      <Footer data={data} />
+    </>
   );
 }
